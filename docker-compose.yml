@@ -1,0 +1,46 @@
+# CPU layout (16 threads): app 0-1 | postgres 2-5 | redis 6 | k6 8-14 | 7 and 15 left free
+name: shortener-bench
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: bench, POSTGRES_PASSWORD: bench, POSTGRES_DB: bench }
+    volumes: [ "pgdata:/var/lib/postgresql/data" ]
+    cpus: 4
+    cpuset: "2-5"
+    mem_limit: 4g
+    shm_size: 1g
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bench" ]
+      interval: 1s
+      retries: 60
+
+  redis: # not used until stage 3
+    image: redis:7-alpine
+    command: [ "redis-server", "--save", "", "--appendonly", "no" ]
+    cpus: 1
+    cpuset: "6"
+    mem_limit: 1g
+
+  app:
+    build: ./app
+    environment:
+      STAGE: ${STAGE:-0}
+      MAX_ROWS: ${MAX_ROWS:-50000000}
+      DATABASE_URL: postgres://bench:bench@postgres:5432/bench?sslmode=disable
+    volumes: [ ".:/data" ] # seed writes codes.txt here
+    depends_on: { postgres: { condition: service_healthy } }
+    cpus: 2
+    cpuset: "0-1"
+    mem_limit: 1g
+
+  k6: # stays idle; the runner execs k6 inside it
+    image: grafana/k6:2.4.0
+    entrypoint: [ "sleep", "infinity" ]
+    init: true
+    volumes: [ "./k6:/k6:ro", "./codes.txt:/codes.txt:ro" ]
+    cpus: 7
+    cpuset: "8-14"
+    mem_limit: 5g
+
+volumes:
+  pgdata:
