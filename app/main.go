@@ -4,98 +4,114 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"sync/atomic"
+	"syscall"
+	"time"
 
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-var errNotFound = errors.New("not found")
-
-// store is what each stage implements.
-type store interface {
-	get(ctx context.Context, code string) (string, error)
-	put(ctx context.Context, code, url string) error
-}
-
-// Stage 0: open a new connection for every request.
-type naive struct{ dsn string }
-
-func (s naive) get(ctx context.Context, code string) (url string, err error) {
-	c, err := pgx.Connect(ctx, s.dsn)
-	if err != nil {
-		return "", err
-	}
-	defer c.Close(context.Background())
-	err = c.QueryRow(ctx, "SELECT long_url FROM links WHERE code = $1", code).Scan(&url)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = errNotFound
-	}
-	return url, err
-}
-
-func (s naive) put(ctx context.Context, code, url string) error {
-	c, err := pgx.Connect(ctx, s.dsn)
-	if err != nil {
-		return err
-	}
-	defer c.Close(context.Background())
-	_, err = c.Exec(ctx, "INSERT INTO links (code, long_url) VALUES ($1, $2)", code, url)
-	return err
-}
-
-// Seeded codes have 7 characters, so 8-character codes never collide with them.
+// Seeded codes have 7 characters, so these never collide with them. With 10 characters,
+// two new codes are very unlikely to collide even at 50M rows.
 func newCode() string {
-	b := make([]byte, 8)
+	b := make([]byte, 10)
 	for i := range b {
 		b[i] = alphabet[rand.IntN(62)]
 	}
 	return string(b)
 }
 
+func envInt(name string) int64 {
+	n, err := strconv.ParseInt(os.Getenv(name), 10, 64)
+	if err != nil {
+		log.Fatalf("%s: %v", name, err)
+	}
+	return n
+}
+
+// buildStore stacks the parts that a stage uses. The returned func runs at shutdown.
+func buildStore(ctx context.Context, stage, dsn string) (store, func()) {
+	nothing := func() {}
+	if stage == "0" {
+		return naive{dsn}, nothing
+	}
+	db, err := newPool(ctx, dsn, int32(envInt("POOL_SIZE")), stage != "1")
+	if err != nil {
+		log.Fatal(err)
+	}
+	var st store = pooled{db}
+	if stage == "1" || stage == "2" {
+		return st, nothing
+	}
+	st = redisCache{st, redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR")})}
+	if stage == "3" {
+		return st, nothing
+	}
+	local, err := lru.New[string, string](int(envInt("LRU_SIZE")))
+	if err != nil {
+		log.Fatal(err)
+	}
+	st = localCache{st, local}
+
+	var w *writer
+	switch stage {
+	case "4", "6a": // 6a changes only Postgres settings
+		return st, nothing
+	case "5a":
+		w = newWriter(st, insertBatch(db), 0, nil)
+	case "5b":
+		w = newWriter(st, copyBatch(db), 0, nil)
+	case "5c", "6b", "7":
+		w = newWriter(st, copyBatch(db), time.Duration(envInt("FLUSH_MS"))*time.Millisecond, local)
+	default:
+		log.Fatalf("unknown stage %q", stage)
+	}
+	return w, w.close
+}
+
 func main() {
 	dsn := os.Getenv("DATABASE_URL")
-	maxRows, err := strconv.ParseInt(os.Getenv("MAX_ROWS"), 10, 64)
-	if err != nil {
-		log.Fatal("MAX_ROWS: ", err)
-	}
+	maxRows := envInt("MAX_ROWS")
 	if len(os.Args) == 3 && os.Args[1] == "seed" {
 		seed(dsn, os.Args[2], maxRows)
 		return
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
 
-	var st store
-	switch stage := os.Getenv("STAGE"); stage {
-	case "0":
-		st = naive{dsn}
-	default:
-		log.Fatalf("stage %q is not implemented", stage)
-	}
-
-	// Rows already stored count towards the cap; the runner restarts the app for every run.
-	ctx := context.Background()
 	c, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		log.Fatal(err)
 	}
-	var rows atomic.Int64
 	var n int64
 	if err := c.QueryRow(ctx, "SELECT count(*) FROM links").Scan(&n); err != nil {
 		log.Fatal("run the seed first: ", err)
 	}
-	rows.Store(n)
 	c.Close(ctx)
+	// How many rows this process may add. Replicas share what is left under the cap.
+	budget := max(0, maxRows-n) / envInt("REPLICAS")
+	var added atomic.Int64
+
+	st, closeStore := buildStore(ctx, os.Getenv("STAGE"), dsn)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
+	})
+	mux.HandleFunc("GET /debug/cache", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"lru":%d,"redis":%d,"db":%d}`+"\n", lruHits.Load(), redisHits.Load(), dbReads.Load())
 	})
 	mux.HandleFunc("GET /{code}", func(w http.ResponseWriter, r *http.Request) {
 		url, err := st.get(r.Context(), r.PathValue("code"))
@@ -117,19 +133,35 @@ func main() {
 			http.Error(w, `want {"url": "..."}`, http.StatusBadRequest)
 			return
 		}
-		if rows.Add(1) > maxRows {
+		if added.Add(1) > budget {
+			added.Add(-1)
 			http.Error(w, "MAX_ROWS reached", http.StatusInsufficientStorage)
 			return
 		}
 		code := newCode()
 		if err := st.put(r.Context(), code, in.URL); err != nil {
-			rows.Add(-1)
+			added.Add(-1)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"code": code})
 	})
-	log.Println("listening on :8080, rows:", n)
-	log.Fatal(http.ListenAndServe(":8080", mux))
+
+	srv := &http.Server{Addr: ":8080", Handler: mux}
+	go func() {
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+	log.Println("stage", os.Getenv("STAGE"), "listening on :8080, rows:", n)
+	<-ctx.Done()
+	// Finish open requests first, so nothing is added to the write queue while it drains.
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		log.Println("shutdown: ", err)
+		return
+	}
+	closeStore()
 }

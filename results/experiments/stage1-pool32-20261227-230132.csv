@@ -1,0 +1,4 @@
+stage,scenario,run,timestamp,rows,vus,duration_s,rps,p50_ms,p95_ms,p99_ms,error_rate,read_p50_ms,write_p50_ms,app_cpu_pct,postgres_cpu_pct,redis_cpu_pct,k6_cpu_pct,nginx_cpu_pct,lru_hit_pct,redis_hit_pct,lost_writes
+stage1-pool,redirect,1,2026-12-27T23:01:32,1000000,64,5,73.9,870.213,1030.551,1101.693,0,870.213,,2,100,0,1,0,0.0,0.0,
+stage1-pool,redirect,2,2026-12-27T23:01:32,1000000,64,5,75.5,849.29,987.335,1075.247,0,849.29,,2,100,0,1,0,0.0,0.0,
+stage1-pool,redirect,3,2026-12-27T23:01:32,1000000,64,5,76.4,850.386,942.019,1005.937,0,850.386,,2,100,0,1,0,0.0,0.0,

@@ -1,8 +1,10 @@
 # CPU layout (16 threads): app 0-1 | postgres 2-5 | redis 6 | k6 8-14 | 7 and 15 left free
+# Start things with make: bench.py sets the variables below for each stage.
 name: shortener-bench
 services:
   postgres:
     image: postgres:16-alpine
+    command: "postgres ${PG_ARGS:-}" # stage 6 settings, see bench.py
     environment: { POSTGRES_USER: bench, POSTGRES_PASSWORD: bench, POSTGRES_DB: bench }
     volumes: [ "pgdata:/var/lib/postgresql/data" ]
     cpus: 4
@@ -14,9 +16,9 @@ services:
       interval: 1s
       retries: 60
 
-  redis: # not used until stage 3
+  redis: # used from stage 3
     image: redis:7-alpine
-    command: [ "redis-server", "--save", "", "--appendonly", "no" ]
+    command: [ "redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "768mb", "--maxmemory-policy", "allkeys-lru" ]
     cpus: 1
     cpuset: "6"
     mem_limit: 1g
@@ -26,12 +28,24 @@ services:
     environment:
       STAGE: ${STAGE:-0}
       MAX_ROWS: ${MAX_ROWS:-50000000}
+      POOL_SIZE: ${POOL_SIZE:-16}
+      LRU_SIZE: ${LRU_SIZE:-100000}
+      FLUSH_MS: ${FLUSH_MS:-50}
+      REPLICAS: ${REPLICAS:-1}
       DATABASE_URL: postgres://bench:bench@postgres:5432/bench?sslmode=disable
+      REDIS_ADDR: redis:6379
     volumes: [ ".:/data" ] # seed writes codes.txt here
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
     cpus: 2
     cpuset: "0-1"
     mem_limit: 1g
+
+  nginx: # stage 7 only; shares the app's two CPUs, so the total CPU stays the same
+    image: nginx:1-alpine
+    volumes: [ "./nginx.conf:/etc/nginx/nginx.conf:ro" ]
+    cpus: 2
+    cpuset: "0-1"
+    mem_limit: 256m
 
   k6: # stays idle; the runner execs k6 inside it
     image: grafana/k6:2.4.0
