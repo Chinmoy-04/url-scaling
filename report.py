@@ -45,6 +45,7 @@ def chart(data):
             points = [(data[s, scenario][column], i) for i, s in enumerate(stages) if (s, scenario) in data]
             ax.set_facecolor(SURFACE)
             ax.set_xscale("log")
+            ax.xaxis.set_major_formatter(lambda v, _: f"{v / 1000:g}k" if v >= 1000 else f"{v:g}")
             ax.scatter([p[0] for p in points], [p[1] for p in points], s=70, color=MARK, zorder=3)
             for v, i in points:
                 ax.annotate(short(v), (v, i), xytext=(9, 0), textcoords="offset points", va="center", fontsize=9.5, color=INK)
@@ -59,10 +60,10 @@ def chart(data):
         values = [v[column] for v in data.values()]
         axes[0][col].set_xlim(min(values) / 1.6, max(values) * 2.6)
     first = next(iter(data.values()))
-    fig.suptitle("URL shortener: effect of each stage", x=0.01, ha="left", fontsize=16, color=INK)
-    fig.text(0.01, 0.963, f"Median of 3 runs, {first['rows']:,.0f} links, {first['vus']:.0f} clients. Logarithmic scales: each "
+    fig.text(0.01, 0.982, "URL shortener: effect of each stage", fontsize=17, color=INK)
+    fig.text(0.01, 0.966, f"Median of 3 runs, {first['rows']:,.0f} links, {first['vus']:.0f} clients. Logarithmic scales: each "
              "gridline is 10 times the last. Writes were measured from stage 4.", fontsize=10.5, color=MUTED)
-    fig.tight_layout(rect=(0, 0, 1, 0.96), h_pad=2)
+    fig.tight_layout(rect=(0, 0, 1, 0.955), h_pad=2)
     fig.savefig(RESULTS / "report.png", dpi=130, facecolor=SURFACE)
 
 

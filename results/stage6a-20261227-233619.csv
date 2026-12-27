@@ -1,0 +1,13 @@
+stage,scenario,run,timestamp,rows,vus,duration_s,rps,p50_ms,p95_ms,p99_ms,error_rate,read_p50_ms,write_p50_ms,app_cpu_pct,postgres_cpu_pct,redis_cpu_pct,k6_cpu_pct,nginx_cpu_pct,lru_hit_pct,redis_hit_pct,lost_writes
+"stage6a-tuned-pg,single-insert",health,1,2026-12-27T23:36:19,1000000,64,10,81062.8,0.599,1.903,3.171,0,,,92,1,0,79,0,,,
+"stage6a-tuned-pg,single-insert",health,2,2026-12-27T23:36:19,1000000,64,10,77509.5,0.622,1.981,3.316,0,,,91,1,0,80,0,,,
+"stage6a-tuned-pg,single-insert",health,3,2026-12-27T23:36:19,1000000,64,10,80039.8,0.599,1.956,3.3,0,,,92,1,0,80,0,,,
+"stage6a-tuned-pg,single-insert",redirect,1,2026-12-27T23:36:19,1000000,64,10,27194.2,1.523,6.815,9.384,0,1.523,,99,20,39,52,0,76.6,1.0,
+"stage6a-tuned-pg,single-insert",redirect,2,2026-12-27T23:36:19,1000000,64,10,24812.8,1.668,7.47,10.147,0,1.668,,99,20,38,52,0,76.4,0.5,
+"stage6a-tuned-pg,single-insert",redirect,3,2026-12-27T23:36:19,1000000,64,10,22207.2,1.817,8.453,11.979,0,1.817,,99,20,38,52,0,76.1,0.4,
+"stage6a-tuned-pg,single-insert",mixed,1,2026-12-27T23:36:19,1000000,64,10,21833.6,2.03,8.092,11.414,0,1.88,3.026,99,26,36,49,0,74.9,0.0,0
+"stage6a-tuned-pg,single-insert",mixed,2,2026-12-27T23:36:19,1000000,64,10,20778.1,2.152,8.496,11.571,0,1.995,3.262,99,26,35,49,0,75.4,0.1,0
+"stage6a-tuned-pg,single-insert",mixed,3,2026-12-27T23:36:19,1000000,64,10,20713.1,2.146,8.522,11.818,0,1.981,3.235,99,26,36,49,0,74.9,0.0,0
+"stage6a-tuned-pg,single-insert",write,1,2026-12-27T23:36:19,1000000,64,10,19283.7,3.097,4.808,6.091,0,,3.097,97,53,0,47,0,,,0
+"stage6a-tuned-pg,single-insert",write,2,2026-12-27T23:36:19,1000000,64,10,20699.0,2.88,4.482,5.693,0,,2.88,97,52,0,47,0,,,0
+"stage6a-tuned-pg,single-insert",write,3,2026-12-27T23:36:19,1000000,64,10,17441.2,3.322,5.712,8.062,0,,3.322,95,55,0,47,0,,,0

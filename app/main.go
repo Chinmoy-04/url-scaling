@@ -55,7 +55,10 @@ func buildStore(ctx context.Context, stage, dsn string) (store, func()) {
 	if stage == "1" || stage == "2" {
 		return st, nothing
 	}
-	st = redisCache{st, redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR")})}
+	// A cache must fail fast: give up after 100 ms, without retries, and ask Postgres instead.
+	st = redisCache{st, redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR"),
+		DialTimeout: 100 * time.Millisecond, ReadTimeout: 100 * time.Millisecond, WriteTimeout: 100 * time.Millisecond,
+		MaxRetries: -1, DialerRetries: 1})}
 	if stage == "3" {
 		return st, nothing
 	}
